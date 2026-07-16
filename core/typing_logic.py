@@ -1,8 +1,11 @@
 from pygments.lexers import get_lexer_for_filename, TextLexer
 from pygments.token import Token
+from pygments.util import ClassNotFound
 from typing import List, Dict, Any
 
 class TypingMapBuilder:
+    # 关闭 Pygments 的换行归一化，保证映射长度与编辑器原文严格一致。
+    _LEXER_OPTIONS = {"stripnl": False, "ensurenl": False}
     
     @staticmethod
     def _get_token_category(token_type) -> str:
@@ -20,9 +23,12 @@ class TypingMapBuilder:
     @staticmethod
     def build_map(code: str, filename: str) -> List[Dict[str, Any]]:
         try:
-            lexer = get_lexer_for_filename(filename)
-        except Exception:
-            lexer = TextLexer()
+            lexer = get_lexer_for_filename(
+                filename,
+                **TypingMapBuilder._LEXER_OPTIONS,
+            )
+        except ClassNotFound:
+            lexer = TextLexer(**TypingMapBuilder._LEXER_OPTIONS)
 
         tokens = lexer.get_tokens(code)
         typing_map = []
