@@ -4,6 +4,9 @@
 
 <h1 align="center">CodexRitual</h1>
 <p align="center">
+  <strong>简体中文</strong> | <a href="README_EN.md">English</a>
+</p>
+<p align="center">
   <em>代码键入练习与理解辅助工具</em>
   <br>
   通过“手动键入”加深代码逻辑理解，结合大语言模型提供即时语义解释
@@ -11,8 +14,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.8+-blue?style=flat-square&logo=python" />
-  <img src="https://img.shields.io/github/license/your-username/CodexRitual?style=flat-square&color=6366f1" />
-  <img src="https://img.shields.io/github/v/release/your-username/CodexRitual?style=flat-square&color=10b981" />
+  <img src="https://img.shields.io/github/license/tail258/CodexRitual?style=flat-square&color=6366f1" />
+  <img src="https://img.shields.io/github/v/release/tail258/CodexRitual?style=flat-square&color=10b981" />
   <img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" />
 </p>
 
@@ -62,7 +65,7 @@
 
 ```bash
 # 克隆仓库
-git clone https://github.com/your-username/CodexRitual.git
+git clone https://github.com/tail258/CodexRitual.git
 cd CodexRitual
 
 # 创建并激活虚拟环境（推荐）
@@ -128,9 +131,8 @@ CodexRitual/
 - **自定义语法颜色**  
   在 `gui/theme_manager.py` 的字典中，按 Token 类型自由调整 Hex 颜色值，打造属于你自己的主题。
 
-> 欢迎提交 Issue 和 PR！更多开发细节请参考 [贡献指南](./CONTRIBUTING.md)（如果你有的话）。
+> 欢迎提交 Issue 和 PR！
 
 ## 📄 许可证
 
 本项目基于 [MIT License](./LICENSE) 协议开源。
-```
