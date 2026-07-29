@@ -6,141 +6,135 @@
 <p align="center">
   <a href="README.md">简体中文</a> | <strong>English</strong>
 </p>
-<p align="center">
-  <em>A code typing practice and comprehension assistant for developers</em>
-  <br>
-  Build a deeper understanding of program logic through deliberate typing and AI-powered explanations.
-</p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Python-3.8+-blue?style=flat-square&logo=python" alt="Python 3.8 or later">
-  <img src="https://img.shields.io/github/license/tail258/CodexRitual?style=flat-square&color=6366f1" alt="MIT license">
-  <img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="Pull requests welcome">
-</p>
+CodexRitual is a local code-typing practice tool built with PyQt6. It displays a source file, accepts input in sequence, and colors each character according to the input result. Optional AI features use an OpenAI-compatible API for code questions and annotated copies.
 
-## Overview
+## Implemented features
 
-CodexRitual helps developers study code by typing it character by character. It combines syntax-aware practice, immediate visual feedback, native input method support, and an optional AI tutor that can explain or annotate the current code sample.
+### Code typing practice
 
-## Features
+- Reads UTF-8 source files from the user data directory.
+- Uses Pygments for syntax categories and skips comments and docstrings.
+- Shows syntax colors for correct input and error colors for incorrect input. Incorrect input still advances the exercise.
+- Skips spaces immediately following a correctly entered newline.
+- Processes Tab only when the current target is indentation made of spaces, up to four spaces per key press.
+- Supports moving back to the previous practice character.
+- Accepts committed text from input methods such as Chinese IME without rendering pre-edit text.
+- Shows elapsed time, attempted characters, errors, and input accuracy on completion.
 
-### Syntax-aware practice
+### Interface and local resources
 
-- Uses Pygments to distinguish executable logic, comments, and docstrings.
-- Automatically skips comments and indentation so you can focus on the code itself.
-- Supports Python, JavaScript, C, C++, Go, and other languages recognized by Pygments.
+- Provides light and dark themes and configurable window opacity.
+- Displays bundled keyboard diagrams, completion GIFs, and programming quotes.
+- Imports local source files from the settings dialog and confirms before overwriting a file with the same name.
+- Creates `CodexRitual_Data` under the system Documents directory.
+- Restores missing bundled resources without overwriting existing user files.
 
-### Progressive syntax highlighting
+Recognized exercise file extensions:
 
-- Provides light and dark themes inspired by familiar code editors.
-- Reveals syntax colors as each character is entered correctly.
-- Restores pending characters when you move backward through the exercise.
+```text
+.py .js .ts .jsx .tsx .c .h .cpp .hpp .java .go .rs
+.html .css .sql .sh .txt
+```
 
-### AI tutor
+### Optional AI features
 
-- Connects to DeepSeek and other OpenAI-compatible APIs.
-- Generates Chinese code annotations for the current exercise.
-- Answers questions using the code displayed in the practice canvas as context.
-- Allows custom API base URLs and model names.
+- Configures an API key, base URL, and model name.
+- Uses an OpenAI-compatible Chat Completions endpoint.
+- Sends the complete code currently shown in the canvas as context for each question.
+- Generates an annotated copy under a new file name without overwriting earlier copies.
+- Stores the API key in the operating system credential store when available. If it is unavailable, the application warns before falling back to the local configuration file.
 
-### Local asset management
-
-- Creates a persistent data directory at `Documents/CodexRitual_Data` on first launch.
-- Keeps imported snippets, configuration, keyboard diagrams, and animations outside the application bundle.
-- Supports native input methods, including Chinese IME composition.
+AI output is checked only for empty content and an outer Markdown code fence. It is not validated for syntax correctness. Confirm provider compatibility, cost, and source-code privacy requirements before use.
 
 ## Requirements
 
-| Dependency | Purpose |
-| --- | --- |
-| Python 3.8 or later | Runtime |
-| PyQt6 | Desktop interface |
-| Pygments | Lexing and syntax highlighting |
-| openai | OpenAI-compatible AI API client |
+- Python 3.8 or later
+- Dependencies listed in `requirements.txt`
 
-## Installation
-
-Clone the repository:
+## Run from source
 
 ```bash
 git clone https://github.com/tail258/CodexRitual.git
 cd CodexRitual
-```
 
-Create a virtual environment:
-
-```bash
 python -m venv venv
 ```
 
-Activate it on Windows PowerShell:
+Windows PowerShell:
 
 ```powershell
 .\venv\Scripts\Activate.ps1
-```
-
-Activate it on macOS or Linux:
-
-```bash
-source venv/bin/activate
-```
-
-Install the dependencies and launch the application:
-
-```bash
-pip install PyQt6 pygments openai
+pip install -r requirements.txt
 python main.py
 ```
 
-### Windows executable
+macOS or Linux:
 
-If you have a packaged `CodexRitual.exe`, launch it directly. On first run, CodexRitual creates its configuration and resource folders under `Documents\CodexRitual_Data`.
+```bash
+source venv/bin/activate
+pip install -r requirements.txt
+python main.py
+```
+
+The repository currently has no reproducible standalone executable build configuration. Running from source is the documented path.
 
 ## Usage
 
-### Start a typing exercise
+1. Select an exercise file from the top combo box.
+2. Type the displayed content in order. Incorrect characters are marked, but the position continues to advance.
+3. Use Backspace to return to the previous practice character and Tab at indentation.
+4. Review timing and input statistics after completion.
+5. Use Settings to import code, change the theme, or configure an AI endpoint.
 
-1. Select a source file from the exercise list at the top of the window.
-2. Type the displayed code in order.
-3. Press `Tab` to advance through indentation spaces.
-4. Use the keyboard sidebar to display a preferred keyboard layout and fingering guide.
-
-### Configure the AI tutor
-
-1. Open **Settings**.
-2. Enter the API key for DeepSeek or another OpenAI-compatible provider.
-3. Set the provider's base URL and model name when necessary.
-4. Use **Generate annotations** to create an annotated copy of the current snippet, or ask a question in the AI panel.
-
-### Import custom code
-
-Use either method:
-
-- Copy source files into `Documents/CodexRitual_Data/assets/snippets`.
-- Open **Settings** and choose the local file import action.
-
-## Project structure
+The default user data structure is:
 
 ```text
-CodexRitual/
-├── assets/                 Bundled snippets, keyboard diagrams, and animations
-├── core/
-│   ├── ai_bridge.py        Background AI requests
-│   └── typing_logic.py     Lexing and per-character typing map
-├── data/                   Default prompts and quotations
-├── gui/
-│   ├── editor_widget.py    Interactive code practice canvas
-│   ├── main_window.py      Main window and application workflow
-│   └── theme_manager.py    Themes and persistent configuration
-└── main.py                 Application entry point
+System Documents/CodexRitual_Data/
+├── assets/
+│   ├── animations/
+│   ├── keyboards/
+│   └── snippets/
+└── data/
+    ├── ai_skill.txt
+    ├── config.json
+    └── quotes.json
 ```
 
-## Customization
+## Source layout
 
-- Edit `data/ai_skill.txt` to change the annotation prompt and tutor behavior.
-- Edit the color mappings in `gui/theme_manager.py` to create a custom theme.
-- Add source files, keyboard diagrams, or GIF animations to the corresponding folders in the user data directory.
+```text
+core/
+├── ai_bridge.py
+├── credential_store.py
+├── practice_session.py
+├── resource_manager.py
+├── snippet_repository.py
+└── typing_logic.py
+
+gui/
+├── dialogs.py
+├── editor_widget.py
+├── main_window.py
+└── theme_manager.py
+```
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Tests cover the core practice state, code-fence cleanup, Pygments mapping, credential fallback, resource initialization, snippet storage, and selected offscreen GUI behavior.
+
+## Current limitations
+
+- No persistent practice history, courses, or review schedule.
+- Each AI question uses only the current code and current question; chat history is not retained.
+- Annotated AI output has no syntax validation or diff preview.
+- Source files are read as UTF-8.
+- A standalone executable has not been fully packaged and tested.
 
 ## License
 
-CodexRitual is released under the [MIT License](LICENSE).
+[MIT License](LICENSE)

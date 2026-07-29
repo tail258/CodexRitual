@@ -1,27 +1,34 @@
+from PyQt6.QtCore import QPropertyAnimation, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import QTextEdit
-from PyQt6.QtGui import QFont, QTextCursor, QTextCharFormat, QColor
-from PyQt6.QtCore import Qt, pyqtSignal, QPropertyAnimation
+
+from core.practice_session import (
+    CharacterState,
+    PracticeSession,
+    StepResult,
+)
+
 
 class CodePracticeCanvas(QTextEdit):
-    """
-    定制化的代码输入画布 (终极形态)
-    新增：打字进度保持、QPropertyAnimation平滑下滑、首字母触发/完成信号。
-    """
-    # 信号：通知主控室开始计时、结束计时
+    """渲染代码并转发输入到练习状态机。"""
+
     signal_started = pyqtSignal()
-    signal_finished = pyqtSignal()
+    signal_finished = pyqtSignal(int, int)
+    signal_unavailable = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._init_canvas_settings()
-        self._typing_map = []
-        self._current_index = 0
+        self.session = PracticeSession([])
         self.colors = {}
         self._has_started = False
-        
-        # 预备平滑滚动动画引擎
-        self.scroll_anim = QPropertyAnimation(self.verticalScrollBar(), b"value")
-        self.scroll_anim.setDuration(150) # 150毫秒的平滑过渡
+        self._document_offsets = [0]
+
+        self.scroll_anim = QPropertyAnimation(
+            self.verticalScrollBar(),
+            b"value",
+        )
+        self.scroll_anim.setDuration(150)
 
     def _init_canvas_settings(self) -> None:
         font = QFont("Consolas", 14)
@@ -32,195 +39,187 @@ class CodePracticeCanvas(QTextEdit):
         self.setAcceptRichText(False)
 
     def apply_theme_colors(self, colors_dict: dict):
-        """核心修正：切换主题时，仅重绘颜色，不重置光标和进度"""
+        """重绘主题并保留输入结果。"""
         self.colors = colors_dict
-        if not self._typing_map: return
-        
-        # 挂起界面刷新，进行静默重绘以防止闪烁
-        self.setUpdatesEnabled(False)
-        for i in range(len(self._typing_map)):
-            if i < self._current_index:
-                # 已敲击部分：重新应用正确/跳过的颜色
-                is_skip = self._typing_map[i]["is_skip"]
-                self._set_format(i, fg=self.colors["skip"] if is_skip else self.colors["correct"])
-            elif i == self._current_index:
-                self._render_virtual_cursor()
-            else:
-                # 未敲击部分：全部刷为默认灰或跳过灰
-                is_skip = self._typing_map[i]["is_skip"]
-                self._set_format(i, fg=self.colors["skip"] if is_skip else self.colors["default"])
-        self.setUpdatesEnabled(True)
+        self._redraw_all()
 
     def load_code_and_map(self, raw_code: str, typing_map: list) -> None:
-        self._typing_map = typing_map
-        self._current_index = 0
+        if len(raw_code) != len(typing_map):
+            raise ValueError("代码文本与练习映射长度不一致")
+
+        self.session = PracticeSession(typing_map)
         self._has_started = False
-        
+        self._document_offsets = self._build_document_offsets(raw_code)
         self.setPlainText(raw_code)
-        self.selectAll()
-        
-        fmt = QTextCharFormat()
-        fmt.setForeground(self.colors.get("default", QColor("#B0B0B0")))
-        fmt.setBackground(QColor(Qt.GlobalColor.transparent))
-        
-        self.textCursor().mergeCharFormat(fmt)
-        
+
         cursor = self.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.Start)
         self.setTextCursor(cursor)
-        
-        self._advance_to_next_typable()
+        self._redraw_all()
+
+        if not self.session.has_typable_content:
+            self.signal_unavailable.emit("当前文件没有可练习的代码字符。")
 
     def keyPressEvent(self, event) -> None:
-        if self._current_index >= len(self._typing_map):
-            return 
-
-        if not self._has_started:
-            self._has_started = True
-            self.signal_started.emit()
-
-        if event.modifiers() & Qt.KeyboardModifier.ControlModifier: return
-
         key = event.key()
-        text = event.text()
 
         if key == Qt.Key.Key_Backspace:
             self._handle_backspace()
             return
 
-        if key == Qt.Key.Key_Tab:
-            for _ in range(4): self._process_character_input(" ")
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             return
 
-        if key == Qt.Key.Key_Return or key == Qt.Key.Key_Enter:
+        if not self.session.can_accept_input:
+            return
+
+        if key == Qt.Key.Key_Tab:
+            self._apply_step(self.session.submit_indentation())
+            return
+
+        text = event.text()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             text = "\n"
 
-        if not text: return
-
-        self._process_character_input(text)
+        for char in text:
+            self._process_character_input(char)
 
     def inputMethodEvent(self, event) -> None:
-        """
-        [核心修正] 中文输入法 (IME) 事件专门接管。
-        剥离原生的拼音内联显示（防止破坏等宽排版），只接收最终上屏的中文字符串。
-        """
-        if self._current_index >= len(self._typing_map):
-            return
-
-        # 获取输入法最终确认上屏的字符串（比如选中的中文字词，或按回车输入的纯英文字母）
-        commit_string = event.commitString()
-        
-        if commit_string:
-            # 触发计时器启动（如果是第一下敲击）
-            if not self._has_started:
-                self._has_started = True
-                self.signal_started.emit()
-                
-            # 将上屏的字符串拆解为单字，逐一喂给我们的打字状态机
-            for char in commit_string:
+        """接收 IME 已确认的文本，忽略预编辑内容。"""
+        if self.session.can_accept_input:
+            for char in event.commitString():
                 self._process_character_input(char)
-        
-        # 核心防御：必须 accept() 且绝对不调用 super().inputMethodEvent()。
-        # 这会告诉操作系统：“我已经拿到了中文字，你不要再自作主张往画布里塞拼音下划线了！”
+
+        # 不调用父类，避免预编辑文本写入画布。
         event.accept()
 
     def _process_character_input(self, input_char: str) -> None:
-        target_node = self._typing_map[self._current_index]
-        expected_char = target_node["expected_char"]
-        if expected_char == "\n" and input_char == "\r": input_char = "\n"
+        if input_char == "\r":
+            input_char = "\n"
+        self._apply_step(self.session.submit(input_char))
 
-        is_correct = (input_char == expected_char)
-        self._apply_char_format(self._current_index, is_correct)
-        self._current_index += 1
-        
-        if is_correct and input_char == "\n":
-            self._auto_skip_indentation()
-        else:
-            self._advance_to_next_typable()
-            
-        self._check_completion()
+    def _apply_step(self, result: StepResult) -> None:
+        if result.attempted_characters and not self._has_started:
+            self._has_started = True
+            self.signal_started.emit()
 
-    def _check_completion(self):
-        """检查是否敲击完毕，触发庆祝信号"""
-        if self._current_index >= len(self._typing_map):
-            self._reset_char_format(self._current_index - 1) # 清除最后一个光标
-            self.signal_finished.emit()
-
-    def _handle_backspace(self) -> None:
-        if self._current_index <= 0: return
-        self._reset_char_format(self._current_index)
-        self._current_index -= 1
-        while self._current_index > 0 and self._typing_map[self._current_index]["is_skip"]:
-            self._reset_char_format(self._current_index)
-            self._current_index -= 1
-        self._reset_char_format(self._current_index)
+        self.setUpdatesEnabled(False)
+        for index in result.changed_indices:
+            self._render_index(index)
         self._render_virtual_cursor()
+        self.setUpdatesEnabled(True)
+        self.viewport().update()
 
-    def _advance_to_next_typable(self) -> None:
-        while self._current_index < len(self._typing_map) and self._typing_map[self._current_index]["is_skip"]:
-            target_node = self._typing_map[self._current_index]
-            category = target_node.get("category", "comment")
-            syntax_color = self.colors.get("syntax", {}).get(category, self.colors.get("skip"))
-            
-            self._set_format(self._current_index, fg=syntax_color)
-            self._current_index += 1
-            
-        if self._current_index < len(self._typing_map):
-            self._render_virtual_cursor()
+        if result.changed_indices:
             self._ensure_cursor_visible()
 
-    def _ensure_cursor_visible(self):
-        """核心修正：计算逻辑光标的物理坐标，触发平滑滚动"""
-        cursor = self.textCursor()
-        cursor.setPosition(self._current_index)
-        rect = self.cursorRect(cursor)
-        
-        viewport_height = self.viewport().height()
-        # 如果光标距离底部不足 80 像素，开始滚动
-        if rect.bottom() > viewport_height - 80:
-            current_scroll = self.verticalScrollBar().value()
-            target_scroll = current_scroll + 100 # 向下滚动步长
-            
-            self.scroll_anim.stop()
-            self.scroll_anim.setStartValue(current_scroll)
-            self.scroll_anim.setEndValue(target_scroll)
-            self.scroll_anim.start()
+        if result.finished:
+            self.signal_finished.emit(
+                self.session.error_count,
+                self.session.attempt_count,
+            )
 
-    def _auto_skip_indentation(self) -> None:
-        while self._current_index < len(self._typing_map):
-            target = self._typing_map[self._current_index]
-            if target["expected_char"] == " ":
-                self._apply_char_format(self._current_index, True)
-                self._current_index += 1
-            else:
-                break
-        self._advance_to_next_typable()
+    def _handle_backspace(self) -> None:
+        old_index = self.session.current_index
+        result = self.session.backspace()
+        if not result.changed_indices:
+            return
 
-    def _apply_char_format(self, index: int, is_correct: bool) -> None:
-        if is_correct:
-            # 动态获取当前字符应该显示的高亮色
-            target_node = self._typing_map[index]
-            category = target_node.get("category", "default")
-            syntax_color = self.colors.get("syntax", {}).get(category, self.colors["correct"])
-            self._set_format(index, fg=syntax_color)
+        if old_index < len(self.session.typing_map):
+            self._render_index(old_index)
+        for index in result.changed_indices:
+            self._render_index(index)
+        self._render_virtual_cursor()
+        self._ensure_cursor_visible()
+
+    def _redraw_all(self) -> None:
+        if not self.colors or not self.session.typing_map:
+            return
+
+        self.setUpdatesEnabled(False)
+        for index in range(len(self.session.typing_map)):
+            self._render_index(index)
+        self._render_virtual_cursor()
+        self.setUpdatesEnabled(True)
+        self.viewport().update()
+
+    def _render_index(self, index: int) -> None:
+        state = self.session.states[index]
+        transparent = QColor(Qt.GlobalColor.transparent)
+
+        if state == CharacterState.INCORRECT:
+            self._set_format(
+                index,
+                fg=self.colors["error_fg"],
+                bg=self.colors["error_bg"],
+            )
+        elif state in (CharacterState.CORRECT, CharacterState.SKIPPED):
+            self._set_format(
+                index,
+                fg=self._syntax_color(index),
+                bg=transparent,
+            )
         else:
-            self._set_format(index, fg=self.colors["error_fg"], bg=self.colors["error_bg"])
-
-    def _reset_char_format(self, index: int) -> None:
-        if index < len(self._typing_map):
-            # 只要退格，熄灭成基础预载灰色
-            color = self.colors["default"]
-            self._set_format(index, fg=color, bg=QColor(Qt.GlobalColor.transparent))
+            node = self.session.typing_map[index]
+            color = self.colors["skip"] if node["is_skip"] else self.colors["default"]
+            self._set_format(index, fg=color, bg=transparent)
 
     def _render_virtual_cursor(self) -> None:
-        if self._current_index < len(self._typing_map):
-            self._set_format(self._current_index, bg=self.colors["cursor_bg"])
+        index = self.session.current_index
+        if self.session.can_accept_input:
+            self._set_format(index, bg=self.colors["cursor_bg"])
 
-    def _set_format(self, index: int, fg: QColor = None, bg: QColor = None) -> None:
+    def _ensure_cursor_visible(self) -> None:
+        if not self.session.can_accept_input:
+            return
+
         cursor = self.textCursor()
-        cursor.setPosition(index)
-        cursor.setPosition(index + 1, QTextCursor.MoveMode.KeepAnchor)
-        fmt = QTextCharFormat()
-        if fg: fmt.setForeground(fg)
-        if bg: fmt.setBackground(bg)
-        cursor.mergeCharFormat(fmt)
+        cursor.setPosition(
+            self._document_offsets[self.session.current_index]
+        )
+        rect = self.cursorRect(cursor)
+
+        if rect.bottom() > self.viewport().height() - 80:
+            current_scroll = self.verticalScrollBar().value()
+            self.scroll_anim.stop()
+            self.scroll_anim.setStartValue(current_scroll)
+            self.scroll_anim.setEndValue(current_scroll + 100)
+            self.scroll_anim.start()
+
+    def _set_format(
+        self,
+        index: int,
+        fg: QColor = None,
+        bg: QColor = None,
+    ) -> None:
+        if not 0 <= index < len(self.session.typing_map):
+            return
+
+        cursor = self.textCursor()
+        cursor.setPosition(self._document_offsets[index])
+        cursor.setPosition(
+            self._document_offsets[index + 1],
+            QTextCursor.MoveMode.KeepAnchor,
+        )
+        char_format = QTextCharFormat()
+        if fg is not None:
+            char_format.setForeground(fg)
+        if bg is not None:
+            char_format.setBackground(bg)
+        cursor.mergeCharFormat(char_format)
+
+    def _syntax_color(self, index: int) -> QColor:
+        category = self.session.typing_map[index].get("category", "default")
+        return self.colors.get("syntax", {}).get(
+            category,
+            self.colors["correct"],
+        )
+
+    @staticmethod
+    def _build_document_offsets(text: str):
+        offsets = [0]
+        position = 0
+        for char in text:
+            position += 2 if ord(char) > 0xFFFF else 1
+            offsets.append(position)
+        return offsets

@@ -1,78 +1,105 @@
 import importlib
-from PyQt6.QtCore import QThread, pyqtSignal
+from typing import Dict, List
 
-import importlib
-import os
 import httpx
 from PyQt6.QtCore import QThread, pyqtSignal
+
+
+def _strip_code_fence(text: str) -> str:
+    """移除模型返回的外层 Markdown 代码围栏。"""
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return text
+
+    lines = stripped.splitlines()
+    if lines and lines[0].startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].strip() == "```":
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
 
 class AITaskWorker(QThread):
     signal_finished = pyqtSignal(str)
     signal_error = pyqtSignal(str)
 
-    # 【接收新参数：base_url 和 model_name】
-    def __init__(self, provider_type: str, api_key: str, base_url: str, model_name: str, context_code: str, prompt_text: str, task_type: str = "comment"):
+    def __init__(
+        self,
+        provider_type: str,
+        api_key: str,
+        base_url: str,
+        model_name: str,
+        context_code: str,
+        prompt_text: str,
+        task_type: str = "comment",
+    ):
         super().__init__()
         self.provider_type = provider_type
         self.api_key = api_key
-        self.base_url = base_url        # 动态地址
-        self.model_name = model_name    # 动态模型
+        self.base_url = base_url
+        self.model_name = model_name
         self.context_code = context_code
         self.prompt_text = prompt_text
         self.task_type = task_type
 
     def run(self):
         try:
-            if self.provider_type == "openai_compatible":
-                openai = importlib.import_module("openai")
-                import os
-                import httpx
-
-                os.environ['http_proxy'] = ''
-                os.environ['https_proxy'] = ''
-                os.environ['HTTP_PROXY'] = ''
-                os.environ['HTTPS_PROXY'] = ''
-                os.environ['ALL_PROXY'] = ''
-
-                direct_client = httpx.Client(proxy=None, trust_env=False)
-
-                # 【注入动态 Base URL】
-                client = openai.OpenAI(
-                    api_key=self.api_key, 
-                    base_url=self.base_url,  # <--- 使用用户设置的 URL
-                    http_client=direct_client
-                )
-                
-                if self.task_type == "comment":
-                    messages = [
-                        {"role": "system", "content": self.prompt_text},
-                        {"role": "user", "content": self.context_code}
-                    ]
-                else: 
-                    messages = [
-                        {"role": "system", "content": "你是一个严谨的编程导师。请结合用户提供的当前代码上下文，专业且简明扼要地解答用户的疑问。"},
-                        {"role": "user", "content": f"【当前代码上下文】:\n{self.context_code}\n\n【我的问题】:\n{self.prompt_text}"}
-                    ]
-
-                response = client.chat.completions.create(
-                    model=self.model_name,  # <--- 使用用户选定或输入的模型名
-                    messages=messages,
-                    stream=False,
-                    temperature=0.3
-                )
-
-                result_text = response.choices[0].message.content
-                
-                # 仅在注释模式下清理 Markdown
-                if self.task_type == "comment" and result_text.startswith("```"):
-                    lines = result_text.split("\n")
-                    if len(lines) > 2:
-                        result_text = "\n".join(lines[1:-1])
-                        
-                self.signal_finished.emit(result_text)
-                
-            else:
+            if self.provider_type != "openai_compatible":
                 self.signal_error.emit(f"暂未支持的 AI 引擎: {self.provider_type}")
-                
+                return
+
+            openai = importlib.import_module("openai")
+            timeout = httpx.Timeout(60.0, connect=15.0)
+
+            with httpx.Client(timeout=timeout) as http_client:
+                client = openai.OpenAI(
+                    api_key=self.api_key,
+                    base_url=self.base_url,
+                    http_client=http_client,
+                    max_retries=1,
+                )
+
+                try:
+                    messages = self._build_messages()
+                    response = client.chat.completions.create(
+                        model=self.model_name,
+                        messages=messages,
+                        stream=False,
+                        temperature=0.3,
+                    )
+                finally:
+                    client.close()
+
+            result_text = response.choices[0].message.content or ""
+            if self.task_type == "comment":
+                result_text = _strip_code_fence(result_text)
+
+            if not result_text.strip():
+                raise ValueError("AI 返回了空内容")
+
+            self.signal_finished.emit(result_text)
         except Exception as e:
-            self.signal_error.emit(f"{str(e)}")
+            self.signal_error.emit(str(e))
+
+    def _build_messages(self) -> List[Dict[str, str]]:
+        if self.task_type == "comment":
+            return [
+                {"role": "system", "content": self.prompt_text},
+                {"role": "user", "content": self.context_code},
+            ]
+
+        return [
+            {
+                "role": "system",
+                "content": (
+                    "根据当前代码上下文，简明回答编程问题。"
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"【当前代码上下文】:\n{self.context_code}"
+                    f"\n\n【问题】:\n{self.prompt_text}"
+                ),
+            },
+        ]

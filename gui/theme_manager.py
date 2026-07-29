@@ -1,14 +1,19 @@
 import json
-import sys
+import logging
 from pathlib import Path
+from typing import Optional
+
 from PyQt6.QtGui import QColor
 
+from core.credential_store import ApiKeyStore
+
+
+logger = logging.getLogger(__name__)
+
+
 class ThemeManager:
-    """
-    全局主题与配置管理器。
-    采用单例模式的数据结构，统筹 QSS 样式表、Pygments 高亮配色映射及用户偏好持久化。
-    """
-    
+    """管理主题颜色和用户配置。"""
+
     THEMES = {
         "light": {
             "name": "浅色主题",
@@ -62,42 +67,79 @@ class ThemeManager:
         }
     }
 
-    def __init__(self):
-        self.user_data_dir = Path.home() / "Documents" / "CodexRitual_Data"
+    def __init__(self, user_data_dir: Optional[Path] = None):
+        self.user_data_dir = (
+            user_data_dir
+            if user_data_dir is not None
+            else Path.home() / "Documents" / "CodexRitual_Data"
+        )
         self.config_path = self.user_data_dir / "data" / "config.json"
-        
+
         self.current_theme = "light"
-        self.opacity = 1.0  
-        self.api_key = ""  
-        self.api_base_url = "https://api.deepseek.com/v1" 
-        self.ai_model = "deepseek-chat" 
-        
+        self.opacity = 1.0
+        self.api_key = ""
+        self.api_base_url = "https://api.deepseek.com/v1"
+        self.ai_model = "deepseek-chat"
+        self.api_key_store = ApiKeyStore()
+        self._store_api_key_in_config = False
+
         self._load_config()
 
     def _load_config(self):
-        if self.config_path.exists():
-            try:
-                with open(self.config_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    self.current_theme = data.get("theme", "light")
-                    self.opacity = data.get("opacity", 1.0)
-                    self.api_key = data.get("api_key", "")
-                    # 【新增】读取配置
-                    self.api_base_url = data.get("api_base_url", "https://api.deepseek.com/v1")
-                    self.ai_model = data.get("ai_model", "deepseek-chat")
-            except Exception:
-                pass
+        stored_api_key = self.api_key_store.load()
+        self.api_key = stored_api_key or ""
+        if not self.config_path.exists():
+            return
 
-    def save_config(self):
-        self.config_path.parent.mkdir(exist_ok=True)
-        with open(self.config_path, 'w', encoding='utf-8') as f:
-            json.dump({
-                "theme": self.current_theme, 
-                "opacity": self.opacity,
-                "api_key": self.api_key,
-                "api_base_url": self.api_base_url,
-                "ai_model": self.ai_model
-            }, f, indent=4)
+        try:
+            with open(self.config_path, "r", encoding="utf-8") as file:
+                data = json.load(file)
+            if not isinstance(data, dict):
+                raise ValueError("配置文件根节点必须是对象")
+
+            theme = data.get("theme", "light")
+            self.current_theme = theme if theme in self.THEMES else "light"
+            self.opacity = min(1.0, max(0.1, float(data.get("opacity", 1.0))))
+            legacy_api_key = str(data.get("api_key", ""))
+            self.api_key = stored_api_key or legacy_api_key
+            self.api_base_url = str(
+                data.get("api_base_url", "https://api.deepseek.com/v1")
+            )
+            self.ai_model = str(data.get("ai_model", "deepseek-chat"))
+
+            if legacy_api_key:
+                if stored_api_key or self.api_key_store.save(legacy_api_key):
+                    self._store_api_key_in_config = False
+                    self.save_preferences()
+                else:
+                    self._store_api_key_in_config = True
+        except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
+            logger.warning("无法读取配置文件 %s: %s", self.config_path, error)
+
+    def save_preferences(self):
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = self.config_path.with_suffix(".tmp")
+        payload = {
+            "theme": self.current_theme,
+            "opacity": self.opacity,
+            "api_base_url": self.api_base_url,
+            "ai_model": self.ai_model,
+        }
+        if self._store_api_key_in_config and self.api_key:
+            payload["api_key"] = self.api_key
+
+        try:
+            with open(temp_path, "w", encoding="utf-8") as file:
+                json.dump(payload, file, ensure_ascii=False, indent=4)
+            temp_path.replace(self.config_path)
+        except OSError as error:
+            logger.error("无法保存配置文件 %s: %s", self.config_path, error)
+
+    def save_api_key(self) -> bool:
+        stored_securely = self.api_key_store.save(self.api_key)
+        self._store_api_key_in_config = bool(self.api_key) and not stored_securely
+        self.save_preferences()
+        return stored_securely
 
     def get_canvas_colors(self) -> dict:
         return self.THEMES[self.current_theme]["colors"]
@@ -123,7 +165,7 @@ class ThemeManager:
                 padding: 5px 10px;
             }}
             QPushButton:hover {{ background-color: #007ACC; color: white; }}
-            /* 核心修正：修复下拉菜单展开后的背景色，防止黑底黑字 */
+            /* 保持下拉列表的文字与背景对比度。 */
             QComboBox QAbstractItemView {{
                 background-color: { '#333333' if self.current_theme == 'dark' else '#FFFFFF' };
                 color: {theme['app_fg']};
